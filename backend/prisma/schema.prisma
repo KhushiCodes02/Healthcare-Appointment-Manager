@@ -1,0 +1,315 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  PATIENT
+  DOCTOR
+  ADMIN
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  RESCHEDULED
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum NotificationType {
+  BOOKING_CONFIRMATION
+  APPOINTMENT_REMINDER
+  CANCELLATION
+  RESCHEDULING
+  DOCTOR_LEAVE
+  PRESCRIPTION_READY
+  FOLLOW_UP_REMINDER
+  MEDICATION_REMINDER
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  password      String
+  name          String
+  phone         String?
+  role          UserRole  @default(PATIENT)
+  isVerified    Boolean   @default(false)
+  refreshToken  String?
+  googleId      String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  patient       Patient?
+  doctor        Doctor?
+  notifications Notification[]
+  calendarEvents CalendarEvent[]
+  auditLogs     AuditLog[]
+
+  @@map("users")
+}
+
+model Patient {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  dateOfBirth DateTime?
+  gender      String?
+  bloodGroup  String?
+  address     String?
+  city        String?
+  state       String?
+  zipCode     String?
+  emergencyContact String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+  symptoms    Symptom[]
+  prescriptions Prescription[]
+  medicalReports MedicalReport[]
+  aiSummaries   AISummary[]
+  medicationReminders MedicationReminder[]
+
+  @@map("patients")
+}
+
+model Doctor {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  specializationId String
+  licenseNumber   String?
+  qualification   String?
+  experience      Int      @default(0)
+  consultationFee Float    @default(0)
+  bio             String?
+  rating          Float    @default(0)
+  isAvailable     Boolean  @default(true)
+  slotDuration    Int      @default(30)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  specialization  Specialization @relation(fields: [specializationId], references: [id])
+  appointments    Appointment[]
+  availabilities  DoctorAvailability[]
+  leaves          DoctorLeave[]
+  symptoms        Symptom[]
+  aiSummaries     AISummary[]
+
+  @@map("doctors")
+}
+
+model Specialization {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+
+  doctors     Doctor[]
+
+  @@map("specializations")
+}
+
+model DoctorAvailability {
+  id        String   @id @default(cuid())
+  doctorId  String
+  dayOfWeek Int      // 0=Sunday, 1=Monday ... 6=Saturday
+  startTime String   // "09:00"
+  endTime   String   // "17:00"
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  doctor    Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@map("doctor_availability")
+}
+
+model DoctorLeave {
+  id          String       @id @default(cuid())
+  doctorId    String
+  startDate   DateTime
+  endDate     DateTime
+  reason      String?
+  status      LeaveStatus  @default(PENDING)
+  approvedBy  String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  doctor      Doctor       @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@map("doctor_leaves")
+}
+
+model Appointment {
+  id            String            @id @default(cuid())
+  patientId     String
+  doctorId      String
+  slotDate      DateTime
+  slotTime      String
+  status        AppointmentStatus @default(PENDING)
+  reason        String?
+  notes         String?
+  cancelledBy   String?
+  cancellationReason String?
+  rescheduledFrom String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  patient       Patient           @relation(fields: [patientId], references: [id])
+  doctor        Doctor            @relation(fields: [doctorId], references: [id])
+  symptoms      Symptom[]
+  prescription  Prescription?
+  aiSummary     AISummary?
+
+  @@index([doctorId, slotDate, slotTime])
+  @@index([patientId])
+  @@map("appointments")
+}
+
+model Symptom {
+  id            String   @id @default(cuid())
+  appointmentId String
+  patientId     String
+  doctorId      String?
+  description   String
+  severity      String?
+  duration      String?
+  isSubmittedBefore  Boolean @default(true)
+  createdAt     DateTime @default(now())
+
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  patient       Patient     @relation(fields: [patientId], references: [id])
+  doctor        Doctor?     @relation(fields: [doctorId], references: [id])
+
+  @@map("symptoms")
+}
+
+model MedicalReport {
+  id        String   @id @default(cuid())
+  patientId String
+  fileName  String
+  fileType  String
+  fileUrl   String
+  uploadedAt DateTime @default(now())
+
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@map("medical_reports")
+}
+
+model Prescription {
+  id              String   @id @default(cuid())
+  appointmentId   String   @unique
+  patientId       String
+  diagnosis       String
+  clinicalNotes   String?
+  medicines       Json?
+  followUpAdvice  String?
+  followUpDate    DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  appointment     Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  patient         Patient     @relation(fields: [patientId], references: [id])
+
+  @@map("prescriptions")
+}
+
+model AISummary {
+  id              String   @id @default(cuid())
+  appointmentId   String   @unique
+  patientId       String
+  doctorId        String?
+  type            String   // PRE_VISIT, POST_VISIT
+  content         Json?
+  generatedAt     DateTime @default(now())
+
+  appointment     Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  patient         Patient     @relation(fields: [patientId], references: [id])
+  doctor          Doctor?     @relation(fields: [doctorId], references: [id])
+
+  @@map("ai_summaries")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  data      Json?
+  isRead    Boolean          @default(false)
+  emailSent Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model CalendarEvent {
+  id          String   @id @default(cuid())
+  userId      String
+  summary     String
+  description String?
+  startTime   DateTime
+  endTime     DateTime
+  googleEventId String?
+  eventType   String
+  referenceId String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("calendar_events")
+}
+
+model MedicationReminder {
+  id            String   @id @default(cuid())
+  patientId     String
+  prescriptionId String
+  medicineName  String
+  dosage        String
+  frequency     Json?
+  customTimes   Json?
+  startDate     DateTime
+  endDate       DateTime?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  patient       Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  @@map("medication_reminders")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  user      User?    @relation(fields: [userId], references: [id])
+
+  @@index([createdAt])
+  @@map("audit_logs")
+}
